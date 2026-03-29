@@ -38,6 +38,7 @@ import {
   MdInsertDriveFile,
   MdMovie,
   MdMusicNote,
+  MdOutlineSort,
   MdPictureAsPdf,
   MdTextSnippet,
   MdVideocam,
@@ -58,6 +59,13 @@ const REQUEST_SORT_OPTIONS = [
   { value: 'created', label: 'Newest first' },
   { value: 'updated', label: 'Recently updated' },
   { value: 'resolved', label: 'Recently resolved' },
+];
+
+const FILE_SORT_OPTIONS = [
+  { value: 'modified-desc', label: 'Modified', icon: MdOutlineSort, colorClass: 'blue' },
+  { value: 'created-desc', label: 'Recently uploaded', icon: MdCalendarToday, colorClass: 'green' },
+  { value: 'name-asc', label: 'Name A-Z', icon: MdArticle, colorClass: 'purple' },
+  { value: 'size-desc', label: 'Largest first', icon: MdInsertDriveFile, colorClass: 'orange' },
 ];
 
 const TIME_FILTER_OPTIONS = [
@@ -101,6 +109,7 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useState('grid');
   const [requestSort, setRequestSort] = useState(REQUEST_SORT_OPTIONS[0].value);
+  const [fileSort, setFileSort] = useState(FILE_SORT_OPTIONS[0].value);
   const [timeFilter, setTimeFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [hasMore, setHasMore] = useState(false);
@@ -145,6 +154,16 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
   useEffect(() => {
     loadUser();
   }, []);
+
+  useEffect(() => {
+    setTimeFilter('all');
+    setTypeFilter('all');
+    setFileSort(FILE_SORT_OPTIONS[0].value);
+    setRequestSort(REQUEST_SORT_OPTIONS[0].value);
+    setRequestStatus('');
+    setMenuOpenId(null);
+    setOverlayIndex(null);
+  }, [mode]);
 
   useEffect(() => {
     const run = async () => {
@@ -334,7 +353,8 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
     () => (
       mode === 'requests'
         ? items
-        : items.filter((item) => {
+        : items
+          .filter((item) => {
             const value = new Date(item.last_edited_at || item.updated_at || item.created_at);
             const now = new Date();
             const timeMatches =
@@ -354,11 +374,36 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
             if (typeFilter === 'video') return item.preview_kind === 'video';
             return typeValue === typeFilter;
           })
+          .sort((left, right) => {
+            if (fileSort === 'name-asc') {
+              return (left.display_name || left.file_name || '').localeCompare(right.display_name || right.file_name || '');
+            }
+
+            if (fileSort === 'size-desc') {
+              return (right.file_size || 0) - (left.file_size || 0);
+            }
+
+            if (fileSort === 'created-desc') {
+              return new Date(right.created_at || 0) - new Date(left.created_at || 0);
+            }
+
+            const leftValue = new Date(left.last_edited_at || left.updated_at || left.created_at || 0);
+            const rightValue = new Date(right.last_edited_at || right.updated_at || right.created_at || 0);
+            return rightValue - leftValue;
+          })
     ),
-    [items, mode, timeFilter, typeFilter]
+    [items, mode, timeFilter, typeFilter, fileSort]
   );
 
   const mediaItems = visibleItems.filter((item) => ['image', 'video', 'pdf'].includes(item.preview_kind));
+  const buildFileViewerState = (currentFile) => ({
+    playlist: visibleItems.map((item) => ({
+      id: item.id,
+      label: item.display_name || item.file_name,
+    })),
+    currentId: currentFile.id,
+    sourceMode: mode,
+  });
 
   const formatFileSize = (bytes) => {
     if (!bytes) return '0 Bytes';
@@ -460,7 +505,7 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
     if (mode === 'requests') return;
     const nextIndex = mediaItems.findIndex((item) => item.id === file.id);
     if (nextIndex === -1) {
-      navigate(`/file/${file.id}`);
+      navigate(`/file/${file.id}`, { state: buildFileViewerState(file) });
       return;
     }
     try {
@@ -626,7 +671,13 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
     if (file.preview_kind === 'video') {
       return <VideoPlayer src={overlayUrl} className="overlay-media-frame custom-overlay-player" />;
     }
-    return <iframe src={overlayUrl} title={file.display_name} className="overlay-media-frame" />;
+    return (
+      <iframe
+        src={overlayUrl}
+        title={file.display_name}
+        className={file.preview_kind === 'pdf' ? 'overlay-media-frame overlay-media-pdf' : 'overlay-media-frame'}
+      />
+    );
   };
 
   const removeExistingShare = async (sharedUserId) => {
@@ -791,8 +842,9 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
             <div className="workspace-toolbar-actions">
               {mode !== 'requests' && (
                 <>
-                  <FilterDropdown label="Time" value={timeFilter} options={TIME_FILTER_OPTIONS} onSelect={setTimeFilter} />
-                  <FilterDropdown label="Type" value={typeFilter} options={TYPE_FILTER_OPTIONS} onSelect={setTypeFilter} />
+                  <FilterDropdown label="Time" triggerLabel="Time" value={timeFilter} options={TIME_FILTER_OPTIONS} onSelect={setTimeFilter} />
+                  <FilterDropdown label="Type" triggerLabel="Type" value={typeFilter} options={TYPE_FILTER_OPTIONS} onSelect={setTypeFilter} />
+                  <FilterDropdown label="Sort" triggerLabel="Sort by" value={fileSort} options={FILE_SORT_OPTIONS} onSelect={setFileSort} />
                 </>
               )}
               {mode === 'requests' && (
@@ -974,10 +1026,8 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
                             <button type="button" onClick={() => openShareDialog(file)}><HiMiniShare /> Share</button>
                           )}
                           <div className="file-menu-details">
-                            <small>Owner: {file.owner_username || file.shared_by_user || 'Unknown'}</small>
-                            <small>Uploaded: {new Date(file.created_at).toLocaleString()}</small>
-                            <small>Viewed: {file.last_viewed_at ? new Date(file.last_viewed_at).toLocaleString() : 'Not viewed yet'}</small>
-                            <small>Edited: {file.last_edited_at ? new Date(file.last_edited_at).toLocaleString() : 'Not edited yet'}</small>
+                            <small>Type: {file.mime_type || 'Unknown'}</small>
+                            <small>Size: {formatFileSize(file.file_size)}</small>
                           </div>
                           {file.permission?.canDelete && (
                             <button type="button" className="danger" onClick={() => handleDelete(file.id)}><HiMiniTrash /> Delete</button>
@@ -1006,7 +1056,7 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
         {overlayIndex !== null && (
           <div className="overlay-viewer" onClick={() => setOverlayIndex(null)}>
             <button type="button" className="overlay-nav left" onClick={(e) => { e.stopPropagation(); moveOverlay(-1); }}>&lt;</button>
-            <div className="overlay-body overlay-with-meta" onClick={(e) => e.stopPropagation()}>
+            <div className={`overlay-body overlay-with-meta ${['pdf', 'video'].includes(overlayFile?.preview_kind) ? 'overlay-with-meta-wide' : ''}`.trim()} onClick={(e) => e.stopPropagation()}>
               <div className="overlay-preview-panel">
                 {renderPreview()}
               </div>
@@ -1216,4 +1266,3 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
 }
 
 export default Workspace;
-

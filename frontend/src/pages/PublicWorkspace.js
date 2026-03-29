@@ -156,11 +156,19 @@ function PublicWorkspace({ isAuthenticated, onLogout, theme = 'dark', onToggleTh
 
   const visibleItems = useMemo(() => results, [results]);
   const mediaItems = visibleItems.filter((item) => ['image', 'video', 'pdf'].includes(item.preview_kind));
+  const buildFileViewerState = (currentFile) => ({
+    playlist: visibleItems.map((item) => ({
+      id: item.id,
+      label: item.display_name || item.file_name,
+    })),
+    currentId: currentFile.id,
+    sourceMode: 'explore',
+  });
 
   const openOverlay = async (file) => {
     const nextIndex = mediaItems.findIndex((item) => item.id === file.id);
     if (nextIndex === -1) {
-      navigate(`/file/${file.id}`);
+      navigate(`/file/${file.id}`, { state: buildFileViewerState(file) });
       return;
     }
 
@@ -189,7 +197,13 @@ function PublicWorkspace({ isAuthenticated, onLogout, theme = 'dark', onToggleTh
     if (file.preview_kind === 'video') {
       return <VideoPlayer src={overlayUrl} className="overlay-media-frame custom-overlay-player" />;
     }
-    return <iframe title={file.display_name} src={overlayUrl} className="overlay-media-frame" />;
+    return (
+      <iframe
+        title={file.display_name}
+        src={overlayUrl}
+        className={file.preview_kind === 'pdf' ? 'overlay-media-frame overlay-media-pdf' : 'overlay-media-frame'}
+      />
+    );
   };
 
   return (
@@ -381,8 +395,7 @@ function PublicWorkspace({ isAuthenticated, onLogout, theme = 'dark', onToggleTh
                             <button type="button" onClick={() => handleDownload(file)}><HiMiniArrowDownTray /> Download</button>
                           )}
                           <div className="file-menu-details">
-                            <small>Owner: {file.owner_username || 'Public file'}</small>
-                            <small>Uploaded: {new Date(file.created_at).toLocaleString()}</small>
+                            <small>Type: {file.mime_type || 'Unknown'}</small>
                             <small>Permission: {file.permission?.accessLevel || 'view'}</small>
                           </div>
                         </div>

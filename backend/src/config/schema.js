@@ -1,5 +1,19 @@
 const pool = require('./database');
 
+const ensureColumn = async (tableName, columnName, definition) => {
+  const result = await pool.query(
+    `SELECT 1
+     FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2
+     LIMIT 1`,
+    [tableName, columnName]
+  );
+
+  if (!result.rows.length) {
+    await pool.query(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition};`);
+  }
+};
+
 const ensureSchema = async () => {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
@@ -52,45 +66,14 @@ const ensureSchema = async () => {
     );
   `);
 
-  await pool.query(`
-    ALTER TABLE files
-    ADD COLUMN IF NOT EXISTS public_access_level VARCHAR(50);
-  `);
-
-  await pool.query(`
-    ALTER TABLE files
-    ADD COLUMN IF NOT EXISTS last_accessed_at TIMESTAMP;
-  `);
-
-  await pool.query(`
-    ALTER TABLE files
-    ADD COLUMN IF NOT EXISTS last_viewed_at TIMESTAMP;
-  `);
-
-  await pool.query(`
-    ALTER TABLE files
-    ADD COLUMN IF NOT EXISTS last_edited_at TIMESTAMP;
-  `);
-
-  await pool.query(`
-    ALTER TABLE files
-    ADD COLUMN IF NOT EXISTS last_downloaded_at TIMESTAMP;
-  `);
-
-  await pool.query(`
-    ALTER TABLE files
-    ADD COLUMN IF NOT EXISTS is_starred BOOLEAN DEFAULT FALSE;
-  `);
-
-  await pool.query(`
-    ALTER TABLE files
-    ADD COLUMN IF NOT EXISTS share_token VARCHAR(255);
-  `);
-
-  await pool.query(`
-    ALTER TABLE files
-    ADD COLUMN IF NOT EXISTS public_share_token VARCHAR(255);
-  `);
+  await ensureColumn('files', 'public_access_level', 'VARCHAR(50)');
+  await ensureColumn('files', 'last_accessed_at', 'TIMESTAMP');
+  await ensureColumn('files', 'last_viewed_at', 'TIMESTAMP');
+  await ensureColumn('files', 'last_edited_at', 'TIMESTAMP');
+  await ensureColumn('files', 'last_downloaded_at', 'TIMESTAMP');
+  await ensureColumn('files', 'is_starred', 'BOOLEAN DEFAULT FALSE');
+  await ensureColumn('files', 'share_token', 'VARCHAR(255)');
+  await ensureColumn('files', 'public_share_token', 'VARCHAR(255)');
 
   await pool.query(`
     ALTER TABLE files

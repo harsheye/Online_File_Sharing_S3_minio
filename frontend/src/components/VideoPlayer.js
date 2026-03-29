@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  HiMiniBackward,
+  HiMiniForward,
   HiMiniPause,
   HiMiniPlay,
   HiMiniSpeakerWave,
@@ -23,6 +25,8 @@ function VideoPlayer({ src, className = '' }) {
   const [volume, setVolume] = useState(0.9);
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showControls, setShowControls] = useState(true);
+  const hideControlsTimeoutRef = useRef(null);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -62,6 +66,12 @@ function VideoPlayer({ src, className = '' }) {
     video.muted = muted;
   }, [volume, muted]);
 
+  useEffect(() => () => {
+    if (hideControlsTimeoutRef.current) {
+      window.clearTimeout(hideControlsTimeoutRef.current);
+    }
+  }, []);
+
   const progress = useMemo(
     () => (duration ? Math.min(100, (currentTime / duration) * 100) : 0),
     [currentTime, duration]
@@ -70,6 +80,7 @@ function VideoPlayer({ src, className = '' }) {
   const togglePlay = async () => {
     const video = videoRef.current;
     if (!video) return;
+    bumpControls();
 
     if (video.paused) {
       await video.play();
@@ -78,16 +89,39 @@ function VideoPlayer({ src, className = '' }) {
     }
   };
 
+  const bumpControls = () => {
+    setShowControls(true);
+    if (hideControlsTimeoutRef.current) {
+      window.clearTimeout(hideControlsTimeoutRef.current);
+    }
+    hideControlsTimeoutRef.current = window.setTimeout(() => {
+      if (!videoRef.current?.paused) {
+        setShowControls(false);
+      }
+    }, 2200);
+  };
+
+  const jumpBy = (seconds) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const nextTime = Math.max(0, Math.min((video.duration || 0), video.currentTime + seconds));
+    video.currentTime = nextTime;
+    setCurrentTime(nextTime);
+    bumpControls();
+  };
+
   const handleSeek = (event) => {
     const video = videoRef.current;
     if (!video) return;
     const nextTime = Number(event.target.value);
     video.currentTime = nextTime;
     setCurrentTime(nextTime);
+    bumpControls();
   };
 
   const toggleFullscreen = async () => {
     if (!containerRef.current) return;
+    bumpControls();
 
     if (document.fullscreenElement) {
       await document.exitFullscreen();
@@ -98,9 +132,33 @@ function VideoPlayer({ src, className = '' }) {
   };
 
   return (
-    <div className={`custom-video-player ${className}`.trim()} ref={containerRef}>
-      <video ref={videoRef} src={src} className="custom-video-element" onClick={togglePlay} playsInline />
+    <div
+      className={`custom-video-player ${showControls ? 'controls-visible' : 'controls-hidden'} ${className}`.trim()}
+      ref={containerRef}
+      onMouseMove={bumpControls}
+      onMouseLeave={() => {
+        if (!videoRef.current?.paused) {
+          setShowControls(false);
+        }
+      }}
+      onMouseEnter={bumpControls}
+    >
+      <video ref={videoRef} src={src} className="custom-video-element" onClick={togglePlay} onDoubleClick={toggleFullscreen} playsInline />
       <div className="custom-video-overlay" />
+      <div className="custom-video-topbar">
+        <span className="custom-video-badge">Preview</span>
+      </div>
+      <button type="button" className="custom-video-center-control" onClick={togglePlay} aria-label={playing ? 'Pause video' : 'Play video'}>
+        {playing ? <HiMiniPause /> : <HiMiniPlay />}
+      </button>
+      <div className="custom-video-skip-controls">
+        <button type="button" className="video-control-button soft" onClick={() => jumpBy(-10)} aria-label="Back 10 seconds">
+          <HiMiniBackward />
+        </button>
+        <button type="button" className="video-control-button soft" onClick={() => jumpBy(10)} aria-label="Forward 10 seconds">
+          <HiMiniForward />
+        </button>
+      </div>
       <div className="custom-video-controls">
         <button type="button" className="video-control-button primary" onClick={togglePlay}>
           {playing ? <HiMiniPause /> : <HiMiniPlay />}
@@ -121,23 +179,27 @@ function VideoPlayer({ src, className = '' }) {
             <span>{formatTime(duration)}</span>
           </div>
         </div>
-        <button type="button" className="video-control-button" onClick={() => setMuted((current) => !current)}>
-          {muted || volume === 0 ? <HiMiniSpeakerXMark /> : <HiMiniSpeakerWave />}
-        </button>
-        <input
-          type="range"
-          min="0"
-          max="1"
-          step="0.05"
-          value={muted ? 0 : volume}
-          onChange={(event) => {
-            const nextVolume = Number(event.target.value);
-            setVolume(nextVolume);
-            setMuted(nextVolume === 0);
-          }}
-          className="video-volume-input"
-          style={{ '--progress': `${(muted ? 0 : volume) * 100}%` }}
-        />
+        <div className="video-volume-group">
+          <button type="button" className="video-control-button" onClick={() => setMuted((current) => !current)}>
+            {muted || volume === 0 ? <HiMiniSpeakerXMark /> : <HiMiniSpeakerWave />}
+          </button>
+          <div className="video-volume-popover">
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={muted ? 0 : volume}
+              onChange={(event) => {
+                const nextVolume = Number(event.target.value);
+                setVolume(nextVolume);
+                setMuted(nextVolume === 0);
+              }}
+              className="video-volume-input"
+              style={{ '--progress': `${(muted ? 0 : volume) * 100}%` }}
+            />
+          </div>
+        </div>
         <button type="button" className="video-control-button" onClick={toggleFullscreen}>
           {isFullscreen ? <MdFullscreenExit /> : <MdFullscreen />}
         </button>

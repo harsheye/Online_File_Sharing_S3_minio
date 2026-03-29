@@ -62,6 +62,9 @@ function Login({ onLogin }) {
         <p>
           Don't have an account? <Link to="/register">Register here</Link>
         </p>
+        <Link to="/explore" className="guest-link">
+          Continue as guest
+        </Link>
       </div>
     </div>
   );

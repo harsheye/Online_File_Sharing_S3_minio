@@ -7,6 +7,8 @@ const rateLimit = require('express-rate-limit');
 
 const authRoutes = require('./routes/auth');
 const fileRoutes = require('./routes/files');
+const userRoutes = require('./routes/users');
+const ensureSchema = require('./config/schema');
 
 const app = express();
 
@@ -19,7 +21,11 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // Rate limiting
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: process.env.NODE_ENV === 'development' ? 2000 : 300,
+  skip: (req) => req.path === '/health',
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many requests, please try again later.' },
 });
 
 app.use('/api', limiter);
@@ -27,6 +33,7 @@ app.use('/api', limiter);
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/files', fileRoutes);
+app.use('/api/users', userRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -44,6 +51,16 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.API_PORT || 3000;
 
-app.listen(PORT, () => {
-  console.log(`File sharing API running on port ${PORT}`);
-});
+const start = async () => {
+  try {
+    await ensureSchema();
+    app.listen(PORT, () => {
+      console.log(`File sharing API running on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error('Failed to start server:', error);
+    process.exit(1);
+  }
+};
+
+start();

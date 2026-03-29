@@ -1,0 +1,16 @@
+node_modules
+dist
+build
+.cache
+.next
+out
+.vscode
+.idea
+*.log
+*.env
+
+frontend/node_modules
+frontend/dist
+backend/node_modules
+backend/dist
+

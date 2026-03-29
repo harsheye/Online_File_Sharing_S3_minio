@@ -2,6 +2,21 @@
 
 A complete Docker-based file sharing platform with S3-compatible storage, user authentication, and a modern web interface.
 
+## Local Development Mode
+
+For faster day-to-day development, run only infrastructure in Docker and keep the app on your machine:
+
+- PostgreSQL in Docker
+- MinIO in Docker
+- Backend in VS Code with `npm run dev`
+- Frontend in VS Code with `npm start`
+
+Use [`LOCAL_DEV.md`](F:\Video\s3-file-sharing-app\LOCAL_DEV.md) and:
+
+```bash
+docker compose -f docker-compose.dev-infra.yml up -d
+```
+
 ## 🚀 Features
 
 - **User Authentication**: Secure registration and login with JWT tokens

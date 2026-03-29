@@ -92,6 +92,9 @@ function Register() {
         <p>
           Already have an account? <Link to="/login">Login here</Link>
         </p>
+        <Link to="/explore" className="guest-link">
+          Continue as guest
+        </Link>
       </div>
     </div>
   );

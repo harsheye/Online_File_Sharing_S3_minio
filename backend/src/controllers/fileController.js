@@ -97,12 +97,28 @@ const getUserStorageUsage = async (userId) => {
   return Number(result.rows[0]?.total || 0);
 };
 
+const getUserLimits = async (userId) => {
+  const result = await pool.query(
+    `SELECT storage_limit_bytes, daily_transfer_limit_bytes
+     FROM users
+     WHERE id = $1`,
+    [userId]
+  );
+
+  return result.rows[0] || {
+    storage_limit_bytes: USER_STORAGE_LIMIT_BYTES,
+    daily_transfer_limit_bytes: DAILY_IP_TRANSFER_LIMIT_BYTES,
+  };
+};
+
 const ensureUserHasStorageCapacity = async (userId, nextFileSize, existingSize = 0) => {
   const currentUsage = await getUserStorageUsage(userId);
+  const userLimits = await getUserLimits(userId);
+  const storageLimit = Number(userLimits.storage_limit_bytes || USER_STORAGE_LIMIT_BYTES);
   const projectedUsage = currentUsage - existingSize + nextFileSize;
 
-  if (projectedUsage > USER_STORAGE_LIMIT_BYTES) {
-    const error = new Error('Storage limit exceeded. Each account is limited to 1GB.');
+  if (projectedUsage > storageLimit) {
+    const error = new Error('Storage limit exceeded for this account.');
     error.statusCode = 413;
     throw error;
   }
@@ -114,6 +130,17 @@ const getIpUsage = async (ipAddress) => {
      FROM ip_daily_usage
      WHERE ip_address = $1 AND usage_date = CURRENT_DATE`,
     [ipAddress]
+  );
+
+  return result.rows[0] || null;
+};
+
+const getUserUsage = async (userId) => {
+  const result = await pool.query(
+    `SELECT *
+     FROM user_daily_usage
+     WHERE user_id = $1 AND usage_date = CURRENT_DATE`,
+    [userId]
   );
 
   return result.rows[0] || null;
@@ -132,6 +159,19 @@ const ensureIpTransferCapacity = async (ipAddress, kind, byteCount) => {
   }
 };
 
+const ensureUserTransferCapacity = async (userId, kind, byteCount) => {
+  const usage = await getUserUsage(userId);
+  const userLimits = await getUserLimits(userId);
+  const current = Number(usage?.[`${kind}_bytes`] || 0);
+  const transferLimit = Number(userLimits.daily_transfer_limit_bytes || DAILY_IP_TRANSFER_LIMIT_BYTES);
+
+  if (current + byteCount > transferLimit) {
+    const error = new Error(`Daily ${kind} limit exceeded for this account.`);
+    error.statusCode = 429;
+    throw error;
+  }
+};
+
 const incrementIpUsage = async (ipAddress, kind, byteCount) => {
   await pool.query(
     `INSERT INTO ip_daily_usage (ip_address, usage_date, ${kind}_bytes, updated_at)
@@ -141,6 +181,18 @@ const incrementIpUsage = async (ipAddress, kind, byteCount) => {
        ${kind}_bytes = ip_daily_usage.${kind}_bytes + EXCLUDED.${kind}_bytes,
        updated_at = CURRENT_TIMESTAMP`,
     [ipAddress, byteCount]
+  );
+};
+
+const incrementUserUsage = async (userId, kind, byteCount) => {
+  await pool.query(
+    `INSERT INTO user_daily_usage (user_id, usage_date, ${kind}_bytes, updated_at)
+     VALUES ($1, CURRENT_DATE, $2, CURRENT_TIMESTAMP)
+     ON CONFLICT (user_id, usage_date)
+     DO UPDATE SET
+       ${kind}_bytes = user_daily_usage.${kind}_bytes + EXCLUDED.${kind}_bytes,
+       updated_at = CURRENT_TIMESTAMP`,
+    [userId, byteCount]
   );
 };
 
@@ -364,10 +416,9 @@ const uploadFile = async (req, res) => {
     const userId = req.user.id;
     const minioKey = `${userId}/${Date.now()}-${originalname}`;
     const shareToken = createShareToken();
-    const ipAddress = getClientIp(req);
 
     await ensureUserHasStorageCapacity(userId, size);
-    await ensureIpTransferCapacity(ipAddress, 'upload', size);
+    await ensureUserTransferCapacity(userId, 'upload', size);
 
     await minioClient.putObject(BUCKET_NAME, minioKey, buffer, size, {
       'Content-Type': mimetype,
@@ -380,7 +431,7 @@ const uploadFile = async (req, res) => {
       [userId, originalname, minioKey, size, mimetype, shareToken]
     );
 
-    await incrementIpUsage(ipAddress, 'upload', size);
+    await incrementUserUsage(userId, 'upload', size);
 
     res.status(201).json({
       message: 'File uploaded successfully',
@@ -727,7 +778,6 @@ const downloadFile = async (req, res) => {
   try {
     const { fileId } = req.params;
     const { file, permission } = await getPermissionForRequest(fileId, req.user);
-    const ipAddress = getClientIp(req);
 
     if (!file) {
       return res.status(404).json({ message: 'File not found' });
@@ -737,11 +787,19 @@ const downloadFile = async (req, res) => {
       return res.status(403).json({ message: 'Download access denied' });
     }
 
-    await ensureIpTransferCapacity(ipAddress, 'download', Number(file.file_size || 0));
+    if (req.user?.id) {
+      await ensureUserTransferCapacity(req.user.id, 'download', Number(file.file_size || 0));
+    } else {
+      await ensureIpTransferCapacity(getClientIp(req), 'download', Number(file.file_size || 0));
+    }
     await touchFileMetadata(fileId, ['last_accessed_at', 'last_downloaded_at']);
 
     await streamFile(res, file, 'attachment');
-    await incrementIpUsage(ipAddress, 'download', Number(file.file_size || 0));
+    if (req.user?.id) {
+      await incrementUserUsage(req.user.id, 'download', Number(file.file_size || 0));
+    } else {
+      await incrementIpUsage(getClientIp(req), 'download', Number(file.file_size || 0));
+    }
   } catch (error) {
     console.error('Download error:', error);
     sendControllerError(res, error, 'Failed to download file');
@@ -751,7 +809,6 @@ const downloadFile = async (req, res) => {
 const downloadFileByPrivateToken = async (req, res) => {
   try {
     const file = await getFileByShareToken(req.params.shareToken);
-    const ipAddress = getClientIp(req);
 
     if (!file) {
       return res.status(404).json({ message: 'File not found' });
@@ -764,10 +821,10 @@ const downloadFileByPrivateToken = async (req, res) => {
       return res.status(403).json({ message: 'Download access denied' });
     }
 
-    await ensureIpTransferCapacity(ipAddress, 'download', Number(file.file_size || 0));
+    await ensureUserTransferCapacity(req.user.id, 'download', Number(file.file_size || 0));
     await touchFileMetadata(file.id, ['last_accessed_at', 'last_downloaded_at']);
     await streamFile(res, file, 'attachment');
-    await incrementIpUsage(ipAddress, 'download', Number(file.file_size || 0));
+    await incrementUserUsage(req.user.id, 'download', Number(file.file_size || 0));
   } catch (error) {
     console.error('Download private token error:', error);
     sendControllerError(res, error, 'Failed to download file');
@@ -777,7 +834,6 @@ const downloadFileByPrivateToken = async (req, res) => {
 const downloadFileByPublicToken = async (req, res) => {
   try {
     const file = await getFileByPublicShareToken(req.params.publicShareToken);
-    const ipAddress = getClientIp(req);
 
     if (!file) {
       return res.status(404).json({ message: 'File not found' });
@@ -790,10 +846,18 @@ const downloadFileByPublicToken = async (req, res) => {
       return res.status(403).json({ message: 'Download access denied' });
     }
 
-    await ensureIpTransferCapacity(ipAddress, 'download', Number(file.file_size || 0));
+    if (req.user?.id) {
+      await ensureUserTransferCapacity(req.user.id, 'download', Number(file.file_size || 0));
+    } else {
+      await ensureIpTransferCapacity(getClientIp(req), 'download', Number(file.file_size || 0));
+    }
     await touchFileMetadata(file.id, ['last_accessed_at', 'last_downloaded_at']);
     await streamFile(res, file, 'attachment');
-    await incrementIpUsage(ipAddress, 'download', Number(file.file_size || 0));
+    if (req.user?.id) {
+      await incrementUserUsage(req.user.id, 'download', Number(file.file_size || 0));
+    } else {
+      await incrementIpUsage(getClientIp(req), 'download', Number(file.file_size || 0));
+    }
   } catch (error) {
     console.error('Download public token error:', error);
     sendControllerError(res, error, 'Failed to download file');
@@ -858,7 +922,6 @@ const replaceFileContent = async (req, res) => {
 
     const { fileId } = req.params;
     const { file, permission } = await getPermissionForRequest(fileId, req.user);
-    const ipAddress = getClientIp(req);
 
     if (!file) {
       return res.status(404).json({ message: 'File not found' });
@@ -869,7 +932,7 @@ const replaceFileContent = async (req, res) => {
     }
 
     await ensureUserHasStorageCapacity(file.user_id, req.file.size, Number(file.file_size || 0));
-    await ensureIpTransferCapacity(ipAddress, 'upload', req.file.size);
+    await ensureUserTransferCapacity(req.user.id, 'upload', req.file.size);
 
     await minioClient.putObject(BUCKET_NAME, file.minio_key, req.file.buffer, req.file.size, {
       'Content-Type': req.file.mimetype,
@@ -886,7 +949,7 @@ const replaceFileContent = async (req, res) => {
       [fileId, req.file.size, req.file.mimetype]
     );
 
-    await incrementIpUsage(ipAddress, 'upload', req.file.size);
+    await incrementUserUsage(req.user.id, 'upload', req.file.size);
 
     res.json({
       message: 'File contents updated successfully',

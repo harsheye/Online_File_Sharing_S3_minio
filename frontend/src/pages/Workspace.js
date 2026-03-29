@@ -329,6 +329,9 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
   const dailyUsageBytes = (user?.daily_upload_bytes || 0) + (user?.daily_download_bytes || 0);
   const dailyLimit = user?.daily_transfer_limit_bytes || 500 * 1024 * 1024;
   const dailyUsagePercent = Math.min(100, Math.round((dailyUsageBytes / dailyLimit) * 100));
+  const navItems = user?.is_admin
+    ? [...NAV_ITEMS, { to: '/admin', label: 'Admin Panel', icon: HiMiniUserCircle }]
+    : NAV_ITEMS;
 
   const getTypeValue = (item) => {
     const mime = (item.mime_type || '').toLowerCase();
@@ -743,7 +746,7 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -830,6 +833,7 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
                     <span>{user?.email}</span>
                   </div>
                   <button type="button" onClick={() => navigate('/dashboard')}>View profile</button>
+                  {user?.is_admin && <button type="button" onClick={() => navigate('/admin')}>Admin panel</button>}
                   <button type="button" onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('user'); onLogout(); navigate('/login'); }}>Logout</button>
                 </div>
               )}

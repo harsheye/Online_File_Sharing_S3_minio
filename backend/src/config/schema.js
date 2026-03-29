@@ -26,6 +26,13 @@ const ensureSchema = async () => {
     );
   `);
 
+  await ensureColumn('users', 'role', `VARCHAR(32) NOT NULL DEFAULT 'user'`);
+  await ensureColumn('users', 'is_blocked', 'BOOLEAN NOT NULL DEFAULT FALSE');
+  await ensureColumn('users', 'blocked_until', 'TIMESTAMP');
+  await ensureColumn('users', 'blocked_reason', 'TEXT');
+  await ensureColumn('users', 'storage_limit_bytes', `BIGINT NOT NULL DEFAULT ${1024 * 1024 * 1024}`);
+  await ensureColumn('users', 'daily_transfer_limit_bytes', `BIGINT NOT NULL DEFAULT ${500 * 1024 * 1024}`);
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS files (
       id SERIAL PRIMARY KEY,
@@ -98,7 +105,38 @@ const ensureSchema = async () => {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_daily_usage (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      usage_date DATE NOT NULL DEFAULT CURRENT_DATE,
+      upload_bytes BIGINT NOT NULL DEFAULT 0,
+      download_bytes BIGINT NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS admin_action_logs (
+      id SERIAL PRIMARY KEY,
+      admin_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      action_type VARCHAR(64) NOT NULL,
+      details JSONB,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_files_user_id ON files(user_id);
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_users_blocked ON users(is_blocked, blocked_until);
   `);
 
   await pool.query(`
@@ -146,6 +184,11 @@ const ensureSchema = async () => {
   `);
 
   await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_user_daily_usage_unique
+    ON user_daily_usage(user_id, usage_date);
+  `);
+
+  await pool.query(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_file_access_requests_unique_pending
     ON file_access_requests(file_id, requester_user_id, status)
     WHERE status = 'pending';
@@ -162,6 +205,11 @@ const ensureSchema = async () => {
   `);
 
   await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_admin_action_logs_created
+    ON admin_action_logs(created_at DESC);
+  `);
+
+  await pool.query(`
     UPDATE files
     SET share_token = md5(random()::text || clock_timestamp()::text || id::text)
     WHERE share_token IS NULL;
@@ -171,6 +219,39 @@ const ensureSchema = async () => {
     UPDATE files
     SET public_share_token = md5('public' || random()::text || clock_timestamp()::text || id::text)
     WHERE is_public = TRUE AND public_share_token IS NULL;
+  `);
+
+  await pool.query(`
+    UPDATE users
+    SET role = 'user'
+    WHERE role IS NULL OR role = '';
+  `);
+
+  await pool.query(`
+    UPDATE users
+    SET storage_limit_bytes = ${1024 * 1024 * 1024}
+    WHERE storage_limit_bytes IS NULL OR storage_limit_bytes <= 0;
+  `);
+
+  await pool.query(`
+    UPDATE users
+    SET daily_transfer_limit_bytes = ${500 * 1024 * 1024}
+    WHERE daily_transfer_limit_bytes IS NULL OR daily_transfer_limit_bytes <= 0;
+  `);
+
+  await pool.query(`
+    WITH first_user AS (
+      SELECT id
+      FROM users
+      ORDER BY created_at ASC, id ASC
+      LIMIT 1
+    )
+    UPDATE users
+    SET role = 'admin'
+    WHERE id IN (SELECT id FROM first_user)
+      AND NOT EXISTS (
+        SELECT 1 FROM users WHERE role = 'admin'
+      );
   `);
 };
 

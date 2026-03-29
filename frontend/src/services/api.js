@@ -35,6 +35,19 @@ export const userService = {
     axios.get(`${API_URL}/users/search`, withAuth({ params: { q: query } })),
 };
 
+export const adminService = {
+  listUsers: (query = '') =>
+    axios.get(`${API_URL}/admin/users`, withAuth({ params: { q: query } })),
+  updateUser: (userId, payload) =>
+    axios.patch(`${API_URL}/admin/users/${userId}`, payload, withAuth()),
+  unblockUser: (userId) =>
+    axios.post(`${API_URL}/admin/users/${userId}/unblock`, {}, withAuth()),
+  deleteUser: (userId) =>
+    axios.delete(`${API_URL}/admin/users/${userId}`, withAuth()),
+  getLogs: (query = '') =>
+    axios.get(`${API_URL}/admin/logs`, withAuth({ params: { q: query } })),
+};
+
 export const fileService = {
   uploadFile: (file, uploadName = file.name) => {
     const formData = new FormData();

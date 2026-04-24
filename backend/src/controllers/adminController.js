@@ -1,4 +1,5 @@
 const pool = require('../config/database');
+const { getUserDailyUsage } = require('../services/runtimeLimits');
 
 const DEFAULT_STORAGE_LIMIT_BYTES = 1024 * 1024 * 1024;
 const DEFAULT_TRANSFER_LIMIT_BYTES = 500 * 1024 * 1024;
@@ -33,37 +34,36 @@ const listUsers = async (req, res) => {
          u.daily_transfer_limit_bytes,
          u.created_at,
          COALESCE(SUM(f.file_size), 0) AS storage_used_bytes,
-         COUNT(f.id) AS file_count,
-         COALESCE(udu.upload_bytes, 0) AS daily_upload_bytes,
-         COALESCE(udu.download_bytes, 0) AS daily_download_bytes
+         COUNT(f.id) AS file_count
        FROM users u
        LEFT JOIN files f ON f.user_id = u.id
-       LEFT JOIN user_daily_usage udu
-         ON udu.user_id = u.id
-        AND udu.usage_date = CURRENT_DATE
        WHERE ($1 = '' OR u.username ILIKE $2 OR u.email ILIKE $2)
        GROUP BY
          u.id, u.username, u.email, u.role, u.is_blocked, u.blocked_until, u.blocked_reason,
-         u.storage_limit_bytes, u.daily_transfer_limit_bytes, u.created_at,
-         udu.upload_bytes, udu.download_bytes
+         u.storage_limit_bytes, u.daily_transfer_limit_bytes, u.created_at
        ORDER BY
          CASE WHEN u.role = 'admin' THEN 0 ELSE 1 END,
          u.created_at ASC`,
       [query, `%${query}%`]
     );
 
-    res.json(
-      result.rows.map((row) => ({
+    const users = await Promise.all(
+      result.rows.map(async (row) => {
+        const usage = await getUserDailyUsage(row.id);
+        return {
         ...row,
         file_count: Number(row.file_count || 0),
         storage_used_bytes: Number(row.storage_used_bytes || 0),
         storage_limit_bytes: Number(row.storage_limit_bytes || DEFAULT_STORAGE_LIMIT_BYTES),
         daily_transfer_limit_bytes: Number(row.daily_transfer_limit_bytes || DEFAULT_TRANSFER_LIMIT_BYTES),
-        daily_upload_bytes: Number(row.daily_upload_bytes || 0),
-        daily_download_bytes: Number(row.daily_download_bytes || 0),
+        daily_upload_bytes: Number(usage.upload_bytes || 0),
+        daily_download_bytes: Number(usage.download_bytes || 0),
         is_admin: row.role === 'admin',
-      }))
+        };
+      })
     );
+
+    res.json(users);
   } catch (error) {
     console.error('Admin list users error:', error);
     res.status(500).json({ message: 'Failed to load users', error: error.message });

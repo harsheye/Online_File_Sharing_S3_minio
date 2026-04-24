@@ -6,6 +6,7 @@ import Workspace from './pages/Workspace';
 import PublicWorkspace from './pages/PublicWorkspace';
 import FileViewer from './pages/FileViewer';
 import AdminPanel from './pages/AdminPanel';
+import Profile from './pages/Profile';
 import './App.css';
 
 function App() {
@@ -62,6 +63,10 @@ function App() {
         <Route
           path="/requests"
           element={isAuthenticated ? <Workspace mode="requests" theme={theme} onToggleTheme={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))} onLogout={() => setIsAuthenticated(false)} /> : <Navigate to="/explore" />}
+        />
+        <Route
+          path="/profile"
+          element={isAuthenticated ? <Profile theme={theme} onToggleTheme={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))} onLogout={() => setIsAuthenticated(false)} /> : <Navigate to="/explore" />}
         />
         <Route
           path="/admin"

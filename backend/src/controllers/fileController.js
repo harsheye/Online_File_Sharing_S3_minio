@@ -1,6 +1,13 @@
 const pool = require('../config/database');
 const minioClient = require('../config/minio');
 const crypto = require('crypto');
+const {
+  getClientIp,
+  getUserDailyUsage,
+  getIpDailyUsage,
+  incrementUserDailyUsage,
+  incrementIpDailyUsage,
+} = require('../services/runtimeLimits');
 
 const BUCKET_NAME = 'file-sharing';
 const ACCESS_LEVELS = ['view', 'download', 'edit'];
@@ -59,9 +66,6 @@ const mapFileRecord = (file, permission = null, baseUrl = '') => {
     public_url: publicUrl,
     };
 };
-
-const getClientIp = (req) =>
-  req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || req.connection?.remoteAddress || 'unknown';
 
 const getPagination = (req, defaultLimit = 20) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || defaultLimit, 1), 50);
@@ -124,30 +128,8 @@ const ensureUserHasStorageCapacity = async (userId, nextFileSize, existingSize =
   }
 };
 
-const getIpUsage = async (ipAddress) => {
-  const result = await pool.query(
-    `SELECT *
-     FROM ip_daily_usage
-     WHERE ip_address = $1 AND usage_date = CURRENT_DATE`,
-    [ipAddress]
-  );
-
-  return result.rows[0] || null;
-};
-
-const getUserUsage = async (userId) => {
-  const result = await pool.query(
-    `SELECT *
-     FROM user_daily_usage
-     WHERE user_id = $1 AND usage_date = CURRENT_DATE`,
-    [userId]
-  );
-
-  return result.rows[0] || null;
-};
-
 const ensureIpTransferCapacity = async (ipAddress, kind, byteCount) => {
-  const usage = await getIpUsage(ipAddress);
+  const usage = await getIpDailyUsage(ipAddress);
   const current = Number(usage?.[`${kind}_bytes`] || 0);
 
   if (current + byteCount > DAILY_IP_TRANSFER_LIMIT_BYTES) {
@@ -160,7 +142,7 @@ const ensureIpTransferCapacity = async (ipAddress, kind, byteCount) => {
 };
 
 const ensureUserTransferCapacity = async (userId, kind, byteCount) => {
-  const usage = await getUserUsage(userId);
+  const usage = await getUserDailyUsage(userId);
   const userLimits = await getUserLimits(userId);
   const current = Number(usage?.[`${kind}_bytes`] || 0);
   const transferLimit = Number(userLimits.daily_transfer_limit_bytes || DAILY_IP_TRANSFER_LIMIT_BYTES);
@@ -172,29 +154,58 @@ const ensureUserTransferCapacity = async (userId, kind, byteCount) => {
   }
 };
 
-const incrementIpUsage = async (ipAddress, kind, byteCount) => {
+const incrementFileCounter = async (fileId, field) => {
   await pool.query(
-    `INSERT INTO ip_daily_usage (ip_address, usage_date, ${kind}_bytes, updated_at)
-     VALUES ($1, CURRENT_DATE, $2, CURRENT_TIMESTAMP)
-     ON CONFLICT (ip_address, usage_date)
-     DO UPDATE SET
-       ${kind}_bytes = ip_daily_usage.${kind}_bytes + EXCLUDED.${kind}_bytes,
-       updated_at = CURRENT_TIMESTAMP`,
-    [ipAddress, byteCount]
+    `UPDATE files
+     SET ${field} = COALESCE(${field}, 0) + 1
+     WHERE id = $1`,
+    [fileId]
   );
 };
 
-const incrementUserUsage = async (userId, kind, byteCount) => {
-  await pool.query(
-    `INSERT INTO user_daily_usage (user_id, usage_date, ${kind}_bytes, updated_at)
-     VALUES ($1, CURRENT_DATE, $2, CURRENT_TIMESTAMP)
-     ON CONFLICT (user_id, usage_date)
-     DO UPDATE SET
-       ${kind}_bytes = user_daily_usage.${kind}_bytes + EXCLUDED.${kind}_bytes,
-       updated_at = CURRENT_TIMESTAMP`,
-    [userId, byteCount]
-  );
+const getTransferUsageSnapshot = async (req) => {
+  if (req.user?.id) {
+    const usage = await getUserDailyUsage(req.user.id);
+    const limits = await getUserLimits(req.user.id);
+    const downloadBytesUsed = Number(usage?.download_bytes || 0);
+    const transferLimitBytes = Number(limits.daily_transfer_limit_bytes || DAILY_IP_TRANSFER_LIMIT_BYTES);
+
+    return {
+      scope: 'account',
+      download_bytes_used: downloadBytesUsed,
+      transfer_limit_bytes: transferLimitBytes,
+      remaining_bytes: Math.max(transferLimitBytes - downloadBytesUsed, 0),
+    };
+  }
+
+  const usage = await getIpDailyUsage(getClientIp(req));
+  const downloadBytesUsed = Number(usage?.download_bytes || 0);
+
+  return {
+    scope: 'guest',
+    download_bytes_used: downloadBytesUsed,
+    transfer_limit_bytes: DAILY_IP_TRANSFER_LIMIT_BYTES,
+    remaining_bytes: Math.max(DAILY_IP_TRANSFER_LIMIT_BYTES - downloadBytesUsed, 0),
+  };
 };
+
+const buildFileInsights = (file) => ({
+  views: Number(file?.total_view_count || 0),
+  downloads: Number(file?.total_download_count || 0),
+  last_accessed_at: file?.last_accessed_at || null,
+  last_viewed_at: file?.last_viewed_at || null,
+  last_downloaded_at: file?.last_downloaded_at || null,
+  uploaded_at: file?.created_at || null,
+  updated_at: file?.updated_at || null,
+});
+
+const buildFileResponse = async ({ file, permission, baseUrl, req, shares = [], latestRequest = null }) => ({
+  ...mapFileRecord(file, permission, baseUrl),
+  shares,
+  latestRequest,
+  insights: buildFileInsights(file),
+  transfer_usage: await getTransferUsageSnapshot(req),
+});
 
 const applySort = (sortValue = '') => {
   switch (sortValue) {
@@ -431,7 +442,7 @@ const uploadFile = async (req, res) => {
       [userId, originalname, minioKey, size, mimetype, shareToken]
     );
 
-    await incrementUserUsage(userId, 'upload', size);
+    await incrementUserDailyUsage(userId, 'upload', size);
 
     res.status(201).json({
       message: 'File uploaded successfully',
@@ -634,10 +645,7 @@ const getFileDetails = async (req, res) => {
       shares = await getSharesForOwner(fileId);
     }
 
-    res.json({
-      ...mapFileRecord(file, permission, baseUrl),
-      shares,
-    });
+    res.json(await buildFileResponse({ file, permission, baseUrl, req, shares }));
   } catch (error) {
     console.error('Get file details error:', error);
     sendControllerError(res, error, 'Failed to load file details');
@@ -667,11 +675,16 @@ const getFileDetailsByPrivateToken = async (req, res) => {
 
     await touchFileMetadata(file.id, ['last_accessed_at']);
 
-    res.json({
-      ...mapFileRecord(file, permission, baseUrl),
-      shares: permission.canManageSharing ? await getSharesForOwner(file.id) : [],
-      latestRequest,
-    });
+    res.json(
+      await buildFileResponse({
+        file,
+        permission,
+        baseUrl,
+        req,
+        shares: permission.canManageSharing ? await getSharesForOwner(file.id) : [],
+        latestRequest,
+      })
+    );
   } catch (error) {
     console.error('Get private token details error:', error);
     sendControllerError(res, error, 'Failed to load file details');
@@ -696,10 +709,7 @@ const getFileDetailsByPublicToken = async (req, res) => {
 
     await touchFileMetadata(file.id, ['last_accessed_at']);
 
-    res.json({
-      ...mapFileRecord(file, permission, baseUrl),
-      shares: [],
-    });
+    res.json(await buildFileResponse({ file, permission, baseUrl, req, shares: [] }));
   } catch (error) {
     console.error('Get public token details error:', error);
     sendControllerError(res, error, 'Failed to load file details');
@@ -720,6 +730,7 @@ const viewFile = async (req, res) => {
     }
 
     await touchFileMetadata(fileId, ['last_accessed_at', 'last_viewed_at']);
+    await incrementFileCounter(fileId, 'total_view_count');
 
     await streamFile(res, file, 'inline');
   } catch (error) {
@@ -744,6 +755,7 @@ const viewFileByPrivateToken = async (req, res) => {
     }
 
     await touchFileMetadata(file.id, ['last_accessed_at', 'last_viewed_at']);
+    await incrementFileCounter(file.id, 'total_view_count');
     await streamFile(res, file, 'inline');
   } catch (error) {
     console.error('View private token file error:', error);
@@ -767,6 +779,7 @@ const viewFileByPublicToken = async (req, res) => {
     }
 
     await touchFileMetadata(file.id, ['last_accessed_at', 'last_viewed_at']);
+    await incrementFileCounter(file.id, 'total_view_count');
     await streamFile(res, file, 'inline');
   } catch (error) {
     console.error('View public token file error:', error);
@@ -793,12 +806,13 @@ const downloadFile = async (req, res) => {
       await ensureIpTransferCapacity(getClientIp(req), 'download', Number(file.file_size || 0));
     }
     await touchFileMetadata(fileId, ['last_accessed_at', 'last_downloaded_at']);
+    await incrementFileCounter(fileId, 'total_download_count');
 
     await streamFile(res, file, 'attachment');
     if (req.user?.id) {
-      await incrementUserUsage(req.user.id, 'download', Number(file.file_size || 0));
+      await incrementUserDailyUsage(req.user.id, 'download', Number(file.file_size || 0));
     } else {
-      await incrementIpUsage(getClientIp(req), 'download', Number(file.file_size || 0));
+      await incrementIpDailyUsage(getClientIp(req), 'download', Number(file.file_size || 0));
     }
   } catch (error) {
     console.error('Download error:', error);
@@ -823,8 +837,9 @@ const downloadFileByPrivateToken = async (req, res) => {
 
     await ensureUserTransferCapacity(req.user.id, 'download', Number(file.file_size || 0));
     await touchFileMetadata(file.id, ['last_accessed_at', 'last_downloaded_at']);
+    await incrementFileCounter(file.id, 'total_download_count');
     await streamFile(res, file, 'attachment');
-    await incrementUserUsage(req.user.id, 'download', Number(file.file_size || 0));
+    await incrementUserDailyUsage(req.user.id, 'download', Number(file.file_size || 0));
   } catch (error) {
     console.error('Download private token error:', error);
     sendControllerError(res, error, 'Failed to download file');
@@ -852,11 +867,12 @@ const downloadFileByPublicToken = async (req, res) => {
       await ensureIpTransferCapacity(getClientIp(req), 'download', Number(file.file_size || 0));
     }
     await touchFileMetadata(file.id, ['last_accessed_at', 'last_downloaded_at']);
+    await incrementFileCounter(file.id, 'total_download_count');
     await streamFile(res, file, 'attachment');
     if (req.user?.id) {
-      await incrementUserUsage(req.user.id, 'download', Number(file.file_size || 0));
+      await incrementUserDailyUsage(req.user.id, 'download', Number(file.file_size || 0));
     } else {
-      await incrementIpUsage(getClientIp(req), 'download', Number(file.file_size || 0));
+      await incrementIpDailyUsage(getClientIp(req), 'download', Number(file.file_size || 0));
     }
   } catch (error) {
     console.error('Download public token error:', error);
@@ -949,7 +965,7 @@ const replaceFileContent = async (req, res) => {
       [fileId, req.file.size, req.file.mimetype]
     );
 
-    await incrementUserUsage(req.user.id, 'upload', req.file.size);
+    await incrementUserDailyUsage(req.user.id, 'upload', req.file.size);
 
     res.json({
       message: 'File contents updated successfully',

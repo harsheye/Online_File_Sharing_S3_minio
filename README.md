@@ -56,25 +56,25 @@ JWT_SECRET=your_jwt_secret_key
 
 ```bash
 # Build and start all services
-docker-compose up -d
+docker compose up -d --build
 
 # Or with output visible
-docker-compose up
+docker compose up --build
 
 # View logs
-docker-compose logs -f
+docker compose logs -f
 ```
 
 ### 4. Access the Application
 
-- **Frontend**: http://localhost:3000
-- **Backend API**: http://localhost:3000/api
+- **Frontend**: http://localhost
+- **Backend API**: http://localhost/api
 - **MinIO Console**: http://localhost:9001
 - **Nginx (Reverse Proxy)**: http://localhost
 
 ### 5. Create Account
 
-1. Go to http://localhost:3000
+1. Go to http://localhost
 2. Click "Register"
 3. Fill in username, email, and password
 4. Click "Register"
@@ -167,38 +167,38 @@ s3-file-sharing-app/
 
 ## 🐳 Docker Services
 
-1. **PostgreSQL (postgres)**: Database server on port 5432
+1. **PostgreSQL (postgres)**: Database server on the internal Docker network
 2. **MinIO (minio)**: S3-compatible storage on ports 9000 (API) & 9001 (Console)
-3. **Backend (backend)**: Express API on port 3000
-4. **Frontend (frontend)**: React app on port 3001
+3. **Backend (backend)**: Express API on internal port 3000
+4. **Frontend (frontend)**: React app served on internal port 80
 5. **Nginx (nginx)**: Reverse proxy on port 80
 
 ## 🛠️ Common Commands
 
 ```bash
 # Start services in background
-docker-compose up -d
+docker compose up -d --build
 
 # View logs
-docker-compose logs -f [service-name]
+docker compose logs -f [service-name]
 
 # Stop services
-docker-compose down
+docker compose down
 
 # Stop and remove volumes
-docker-compose down -v
+docker compose down -v
 
 # Rebuild services
-docker-compose up -d --build
+docker compose up -d --build
 
-# Scale services
-docker-compose up -d --scale backend=2
+# Scale stateless services
+docker compose up -d --scale backend=2 --scale frontend=2
 
 # Access PostgreSQL CLI
-docker-compose exec postgres psql -U fileadmin -d filesharingdb
+docker compose exec postgres psql -U fileadmin -d filesharingdb
 
 # Access MinIO CLI
-docker-compose exec minio /bin/sh
+docker compose exec minio /bin/sh
 ```
 
 ## 🔐 Security Considerations

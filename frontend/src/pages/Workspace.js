@@ -832,7 +832,7 @@ function Workspace({ mode = 'drive', onLogout, theme = 'dark', onToggleTheme }) 
                     <strong>{user?.username}</strong>
                     <span>{user?.email}</span>
                   </div>
-                  <button type="button" onClick={() => navigate('/dashboard')}>View profile</button>
+                  <button type="button" onClick={() => navigate('/profile')}>View profile</button>
                   {user?.is_admin && <button type="button" onClick={() => navigate('/admin')}>Admin panel</button>}
                   <button type="button" onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('user'); onLogout(); navigate('/login'); }}>Logout</button>
                 </div>

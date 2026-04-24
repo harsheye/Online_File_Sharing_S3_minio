@@ -295,6 +295,7 @@ function PublicWorkspace({ isAuthenticated, onLogout, theme = 'dark', onToggleTh
                   </div>
                   {isAuthenticated ? (
                     <>
+                      <button type="button" onClick={() => navigate('/profile')}>Profile</button>
                       <button type="button" onClick={() => navigate('/drive')}>Go to Drive</button>
                       <button type="button" onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('user'); onLogout(); navigate('/login'); }}>Logout</button>
                     </>

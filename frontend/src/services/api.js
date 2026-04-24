@@ -23,8 +23,12 @@ const createMultipartConfig = () =>
   });
 
 export const authService = {
-  register: (username, email, password) =>
+  requestRegistrationOtp: (username, email, password) =>
     axios.post(`${API_URL}/auth/register`, { username, email, password }),
+  verifyRegistrationOtp: (email, otp) =>
+    axios.post(`${API_URL}/auth/register/verify-otp`, { email, otp }),
+  resendRegistrationOtp: (email) =>
+    axios.post(`${API_URL}/auth/register/resend-otp`, { email }),
   login: (email, password) =>
     axios.post(`${API_URL}/auth/login`, { email, password }),
   getProfile: () => axios.get(`${API_URL}/auth/profile`, withAuth()),

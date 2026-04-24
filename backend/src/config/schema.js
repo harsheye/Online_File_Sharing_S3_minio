@@ -78,6 +78,8 @@ const ensureSchema = async () => {
   await ensureColumn('files', 'last_viewed_at', 'TIMESTAMP');
   await ensureColumn('files', 'last_edited_at', 'TIMESTAMP');
   await ensureColumn('files', 'last_downloaded_at', 'TIMESTAMP');
+  await ensureColumn('files', 'total_view_count', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('files', 'total_download_count', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('files', 'is_starred', 'BOOLEAN DEFAULT FALSE');
   await ensureColumn('files', 'share_token', 'VARCHAR(255)');
   await ensureColumn('files', 'public_share_token', 'VARCHAR(255)');
@@ -124,6 +126,21 @@ const ensureSchema = async () => {
       action_type VARCHAR(64) NOT NULL,
       details JSONB,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS registration_otps (
+      id SERIAL PRIMARY KEY,
+      username VARCHAR(255) NOT NULL,
+      email VARCHAR(255) NOT NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      otp_code VARCHAR(12) NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      expires_at TIMESTAMP NOT NULL,
+      last_sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
   `);
 
@@ -210,6 +227,16 @@ const ensureSchema = async () => {
   `);
 
   await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_otps_email
+    ON registration_otps(LOWER(email));
+  `);
+
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_otps_username
+    ON registration_otps(username);
+  `);
+
+  await pool.query(`
     UPDATE files
     SET share_token = md5(random()::text || clock_timestamp()::text || id::text)
     WHERE share_token IS NULL;
@@ -237,6 +264,11 @@ const ensureSchema = async () => {
     UPDATE users
     SET daily_transfer_limit_bytes = ${500 * 1024 * 1024}
     WHERE daily_transfer_limit_bytes IS NULL OR daily_transfer_limit_bytes <= 0;
+  `);
+
+  await pool.query(`
+    DELETE FROM registration_otps
+    WHERE expires_at < CURRENT_TIMESTAMP - INTERVAL '1 day';
   `);
 
   await pool.query(`
